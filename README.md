@@ -123,12 +123,35 @@ GitHub Actions では、パブリックリポジトリで **60 日間コミッ�
 
 ## テスト
 
-開発・テスト用依存ライブラリをインストールして `pytest` を実行します。
+実行・開発用依存ライブラリをインストールし、構文・重大エラーチェック（`flake8`）、テストコードスタイルチェック（`flake8`）、および `pytest` を実行します。
 
 ```bash
-pip install -r requirements-dev.txt
+pip install -r requirements.txt -r requirements-dev.txt
+flake8 src tests --select=E9,F63,F7,F82 --show-source --statistics
+flake8 tests --max-line-length=120
 python -m pytest -v
 ```
+
+※ `src/` 配下の既存コードにおけるスタイル警告（PEP 8 細則等）は段階的に対応する方針とし、CI では重大エラー（構文エラー・未定義名など `E9,F63,F7,F82`）を必須 fail 対象、`tests/` 配下は `--max-line-length=120` のスタイル準拠を必須対象としています。
+
+## GitHub Actions 運用
+
+本リポジトリでは以下の GitHub Actions ワークフローを使用しています。
+
+| ワークフロー | ファイル | 用途 |
+| :--- | :--- | :--- |
+| **CI** | `.github/workflows/ci.yml` | `main` 向け Push / PR 時に Python 3.12 環境で `flake8`（重大エラー・テストスタイル）および `python -m pytest -v` を実行します。 |
+| **Auto Approve PR** | `.github/workflows/auto-approve-pr.yml` | `auto-approve` ラベルが付与された同一リポジトリ・非ドラフト・オーナー作成 PR を `github-actions[bot]` 権限で自動承認します。 |
+| **Supabase Keep-Alive** | `.github/workflows/supabase-keepalive.yml` | 6 時間ごとに Supabase REST API へ疎通リクエストを送信し、自動停止を防止します。 |
+
+### Auto Approve PR の有効化手順
+
+`auto-approve-pr.yml` を動作させるには、GitHub リポジトリ設定で以下のオプションを有効化してください。
+
+1. リポジトリの **Settings → Actions → General** を開く。
+2. **Workflow permissions** 欄で **Allow GitHub Actions to create and approve pull requests** にチェックを入れ、**Save** をクリックする。
+
+※ `auto-approve-pr.yml` は `pull_request_target` イベントで動作するため、GitHub の仕様上 **初回導入 PR のマージ時点ではなく、`main` ブランチへマージされた後の次回 PR から** 有効化されます。また、フォーク PR・ドラフト PR・オーナー以外による作成/実行は `if` ガードで除外され、`actions/checkout` は使用しません。
 
 ## コマンド一覧
 
