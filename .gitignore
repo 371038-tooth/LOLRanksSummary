@@ -37,3 +37,8 @@ ENV/
 .DS_Store
 Thumbs.db
 .agent
+logs/
+*.log
+.pytest_cache/
+.coverage
+htmlcov/
