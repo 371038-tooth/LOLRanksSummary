@@ -1,0 +1,97 @@
+name: Supabase Keep-Alive
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: supabase-keepalive
+  cancel-in-progress: false
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Send keep-alive request to Supabase REST API
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+        run: |
+          set -euo pipefail
+
+          # Trim leading/trailing whitespace without exposing secrets
+          SUPABASE_URL="$(printf '%s' "${SUPABASE_URL:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+          SUPABASE_KEY="$(printf '%s' "${SUPABASE_KEY:-}" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')"
+
+          if [[ -z "$SUPABASE_URL" ]]; then
+            echo "::error::GitHub Secrets に SUPABASE_URL が設定されていません。"
+            exit 1
+          fi
+          if [[ -z "$SUPABASE_KEY" ]]; then
+            echo "::error::GitHub Secrets に SUPABASE_KEY が設定されていません。"
+            exit 1
+          fi
+
+          # Normalize trailing slashes and validate HTTPS scheme
+          BASE_URL="${SUPABASE_URL%"${SUPABASE_URL##*[!/]}"}"
+          if [[ ! "$BASE_URL" =~ ^https:// ]]; then
+            echo "::error::SUPABASE_URL は https:// で始まる URL を指定してください。"
+            exit 1
+          fi
+
+          TARGET_URL="${BASE_URL}/rest/v1/users?select=local_id&limit=1"
+
+          HEADERS=(-H "apikey: ${SUPABASE_KEY}")
+          if [[ "$SUPABASE_KEY" != sb_secret_* && "$SUPABASE_KEY" != sb_publishable_* ]]; then
+            HEADERS+=(-H "Authorization: Bearer ${SUPABASE_KEY}")
+          fi
+
+          RESPONSE_FILE="$(mktemp)"
+          trap 'rm -f "$RESPONSE_FILE"' EXIT
+
+          set +e
+          HTTP_CODE="$(curl -sS \
+            --request GET \
+            --proto '=https' \
+            --tlsv1.2 \
+            --connect-timeout 10 \
+            --max-time 30 \
+            --retry 2 \
+            --retry-delay 5 \
+            "${HEADERS[@]}" \
+            -o "$RESPONSE_FILE" \
+            -w "%{http_code}" \
+            "$TARGET_URL")"
+          CURL_EXIT=$?
+          set -e
+
+          if [[ "$CURL_EXIT" -ne 0 ]]; then
+            echo "::error::Supabase Keep-Alive リクエストの実行に失敗しました (curl exit: ${CURL_EXIT})。"
+            if [[ -s "$RESPONSE_FILE" ]]; then
+              echo "レスポンス概要 (最大 500 バイト):"
+              head -c 500 "$RESPONSE_FILE"
+              echo ""
+            fi
+            exit 1
+          fi
+
+          if [[ ! "$HTTP_CODE" =~ ^2[0-9]{2}$ ]]; then
+            echo "::error::Supabase Keep-Alive リクエストが非 2xx ステータスを返しました (HTTP ${HTTP_CODE})。"
+            if [[ "$HTTP_CODE" == "540" ]]; then
+              echo "::error::HTTP 540 はプロジェクトが一時停止中 (paused) の可能性があります。Supabase Dashboard から Resume project を実行してください。"
+            elif [[ "$HTTP_CODE" == "401" || "$HTTP_CODE" == "403" ]]; then
+              echo "::error::HTTP ${HTTP_CODE} は認証・認可エラーです。SUPABASE_KEY の種類（service_role / sb_secret_ キー推奨）や RLS ポリシーを確認してください。"
+            fi
+            if [[ -s "$RESPONSE_FILE" ]]; then
+              echo "レスポンス概要 (最大 500 バイト):"
+              head -c 500 "$RESPONSE_FILE"
+              echo ""
+            fi
+            exit 1
+          fi
+
+          echo "Supabase Keep-Alive 成功 (HTTP ${HTTP_CODE})。"
