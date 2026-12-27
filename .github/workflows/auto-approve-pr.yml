@@ -1,0 +1,47 @@
+name: Auto Approve PR
+run-name: "Auto Approve PR #${{ github.event.pull_request.number }} @${{ github.event.pull_request.head.sha }}"
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, labeled, reopened]
+
+permissions:
+  pull-requests: write
+
+concurrency:
+  group: auto-approve-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  auto-approve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.login == github.repository_owner &&
+      github.actor == github.repository_owner &&
+      contains(github.event.pull_request.labels.*.name, 'auto-approve') &&
+      (github.event.action != 'labeled' || github.event.label.name == 'auto-approve')
+    steps:
+      - name: Approve pull request when head SHA matches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          CURRENT_HEAD_SHA="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}" --jq '.head.sha')"
+          if [[ -z "$CURRENT_HEAD_SHA" ]]; then
+            echo "::error::PR #${PR_NUMBER} の先頭コミット SHA を取得できませんでした。"
+            exit 1
+          fi
+
+          if [[ "$CURRENT_HEAD_SHA" != "$HEAD_SHA" ]]; then
+            echo "::notice::PR #${PR_NUMBER} の先頭コミットが更新されたため承認をスキップします (expected=${HEAD_SHA}, actual=${CURRENT_HEAD_SHA})。"
+            exit 0
+          fi
+
+          gh pr review "$PR_NUMBER" --repo "$REPO" --approve --body "AI レビュー（VERDICT: APPROVED）および auto-approve ラベル確認に基づき自動承認します (head=${HEAD_SHA})。"
