@@ -1,78 +1,10 @@
-import asyncio
 import logging
 import os
-from urllib.parse import urlsplit
 import asyncpg
 from datetime import datetime, date, time
 from src.utils.time_utils import get_now_jst, get_today_jst
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_MAX_INACTIVE_CONNECTION_LIFETIME = 300
-TRANSACTION_POOLER_PORT = 6543
-KEEPALIVE_QUERY = "SELECT EXISTS (SELECT 1 FROM users)"
-KEEPALIVE_RETRY_DELAY_SECONDS = 1.0
-KEEPALIVE_RETRYABLE_EXCEPTIONS = (
-    asyncpg.PostgresConnectionError,
-    asyncpg.InterfaceError,
-    asyncpg.CannotConnectNowError,
-    OSError,
-    asyncio.TimeoutError,
-)
-
-
-def _extract_dsn_port(dsn: str) -> int | None:
-    """Safely extract a single port number from a PostgreSQL DSN."""
-    try:
-        parsed = urlsplit(dsn)
-        authority = parsed.netloc.rsplit('@', 1)[-1]
-        if ',' in authority:
-            return None
-        port = parsed.port
-    except ValueError:
-        return None
-    if port is None or not (1 <= port <= 65535):
-        return None
-    return port
-
-
-def _resolve_statement_cache_size(port: int | None) -> int | None:
-    """Resolve asyncpg statement_cache_size from env override or port default."""
-    default_size = 0 if port == TRANSACTION_POOLER_PORT else None
-    raw_value = os.getenv('DB_STATEMENT_CACHE_SIZE')
-    if raw_value is None or not raw_value.strip():
-        return default_size
-
-    stripped = raw_value.strip()
-    try:
-        parsed = int(stripped)
-    except ValueError:
-        logger.warning(
-            f"Invalid DB_STATEMENT_CACHE_SIZE value '{raw_value}'. "
-            f"Falling back to port-based default ({default_size})."
-        )
-        return default_size
-
-    if parsed < 0:
-        logger.warning(
-            f"Invalid DB_STATEMENT_CACHE_SIZE value '{raw_value}' (must be >= 0). "
-            f"Falling back to port-based default ({default_size})."
-        )
-        return default_size
-
-    return parsed
-
-
-def _build_pool_kwargs(port: int | None) -> dict[str, int]:
-    """Build common asyncpg pool keyword arguments for DB connection stability."""
-    kwargs: dict[str, int] = {
-        'max_inactive_connection_lifetime': DEFAULT_MAX_INACTIVE_CONNECTION_LIFETIME,
-    }
-    statement_cache_size = _resolve_statement_cache_size(port)
-    if statement_cache_size is not None:
-        kwargs['statement_cache_size'] = statement_cache_size
-    return kwargs
-
 
 class Database:
     def __init__(self):
@@ -80,29 +12,21 @@ class Database:
 
     async def connect(self):
         # Support both custom URLs and Railway default URLs
-        public_dsn = (os.getenv('DATABASE_PUBLIC_URL') or '').strip()
-        default_dsn = (os.getenv('DATABASE_URL') or '').strip()
-        dsn = public_dsn or default_dsn
+        dsn = os.getenv('DATABASE_PUBLIC_URL') or os.getenv('DATABASE_URL')
         
         if dsn:
             # asyncpg requires 'postgresql://' scheme, some providers give 'postgres://'
             if dsn.startswith('postgres://'):
                 dsn = dsn.replace('postgres://', 'postgresql://', 1)
-            port = _extract_dsn_port(dsn)
-            pool_kwargs = _build_pool_kwargs(port)
-            self.pool = await asyncpg.create_pool(dsn, **pool_kwargs)
+            self.pool = await asyncpg.create_pool(dsn)
         else:
             # Support both 'DB_' and 'PG' prefixes (Railway uses PGxxx)
-            raw_port = (os.getenv('PGPORT') or '').strip() or (os.getenv('DB_PORT') or '').strip()
-            port = int(raw_port) if raw_port else 5432
-            pool_kwargs = _build_pool_kwargs(port)
             self.pool = await asyncpg.create_pool(
                 host=os.getenv('PGHOST') or os.getenv('DB_HOST', 'localhost'),
-                port=port,
+                port=int(os.getenv('PGPORT') or os.getenv('DB_PORT', 5432)),
                 user=os.getenv('PGUSER') or os.getenv('DB_USER', 'postgres'),
                 password=os.getenv('PGPASSWORD') or os.getenv('DB_PASSWORD', 'password'),
-                database=os.getenv('PGDATABASE') or os.getenv('DB_NAME', 'railway'),
-                **pool_kwargs
+                database=os.getenv('PGDATABASE') or os.getenv('DB_NAME', 'railway')
             )
         
         # Initialize schema
@@ -269,40 +193,6 @@ class Database:
                 logger.warning(f"end_rank_history migration failed: {e}")
 
         logger.info("Database initialization and migration check completed.")
-
-    async def keepalive(self) -> bool:
-        """Execute a lightweight query to keep the database active."""
-        if self.pool is None:
-            logger.warning("Database keep-alive skipped: connection pool is not initialized.")
-            return False
-
-        max_attempts = 2
-        for attempt in range(1, max_attempts + 1):
-            try:
-                async with self.pool.acquire() as conn:
-                    await conn.fetchval(KEEPALIVE_QUERY)
-                return True
-            except KEEPALIVE_RETRYABLE_EXCEPTIONS as e:
-                if attempt < max_attempts:
-                    logger.warning(
-                        f"Database keep-alive failed (attempt {attempt}/{max_attempts}); "
-                        f"retrying in {KEEPALIVE_RETRY_DELAY_SECONDS}s: {e}"
-                    )
-                    await asyncio.sleep(KEEPALIVE_RETRY_DELAY_SECONDS)
-                else:
-                    logger.error(
-                        f"Database keep-alive failed after {max_attempts} attempts: {e}",
-                        exc_info=True
-                    )
-                    return False
-            except Exception as e:
-                logger.error(
-                    f"Database keep-alive failed with non-retryable error: {e}",
-                    exc_info=True
-                )
-                return False
-
-        return False
 
     async def close(self):
         if self.pool:

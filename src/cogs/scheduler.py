@@ -13,27 +13,8 @@ from src.utils.time_utils import get_now_jst, get_today_jst
 import asyncio
 import io
 import logging
-import os
 
 logger = logging.getLogger(__name__)
-
-DEFAULT_DB_KEEPALIVE_INTERVAL_HOURS = 6
-DB_KEEPALIVE_JOB_ID = "db_keepalive"
-
-
-def parse_keepalive_interval_hours(raw_value: str | None) -> int:
-    """Parse DB_KEEPALIVE_INTERVAL_HOURS env value, falling back to default on invalid input."""
-    if raw_value is None or not raw_value.strip():
-        return DEFAULT_DB_KEEPALIVE_INTERVAL_HOURS
-    try:
-        return int(raw_value.strip())
-    except ValueError:
-        logger.warning(
-            f"Invalid DB_KEEPALIVE_INTERVAL_HOURS value '{raw_value}'. "
-            f"Falling back to default {DEFAULT_DB_KEEPALIVE_INTERVAL_HOURS} hours."
-        )
-        return DEFAULT_DB_KEEPALIVE_INTERVAL_HOURS
-
 
 class Scheduler(commands.Cog):
     def __init__(self, bot):
@@ -43,15 +24,6 @@ class Scheduler(commands.Cog):
 
     async def cog_load(self):
         await self.reload_schedules()
-
-    async def run_db_keepalive(self):
-        """Run database keep-alive safely without propagating errors to the scheduler."""
-        try:
-            ok = await db.keepalive()
-            if not ok:
-                logger.warning("Scheduled DB keep-alive returned False.")
-        except Exception as e:
-            logger.error(f"Unexpected error during scheduled DB keep-alive: {e}", exc_info=True)
 
     async def reload_schedules(self):
         self.scheduler.remove_all_jobs()
@@ -66,24 +38,6 @@ class Scheduler(commands.Cog):
             args=[False, None, True], # is_final=True
             name="daily_rank_fetch"
         )
-
-        # 1.5. Database Keep-Alive Job (registered before DB query so it persists on transient DB errors)
-        keepalive_hours = parse_keepalive_interval_hours(os.getenv('DB_KEEPALIVE_INTERVAL_HOURS'))
-        if keepalive_hours > 0:
-            self.scheduler.add_job(
-                self.run_db_keepalive,
-                'interval',
-                hours=keepalive_hours,
-                id=DB_KEEPALIVE_JOB_ID,
-                name=DB_KEEPALIVE_JOB_ID,
-                coalesce=True,
-                max_instances=1,
-                misfire_grace_time=300,
-                replace_existing=True
-            )
-            logger.info(f"Registered DB keep-alive job (every {keepalive_hours} hours).")
-        else:
-            logger.info(f"DB keep-alive job is disabled (DB_KEEPALIVE_INTERVAL_HOURS={keepalive_hours}).")
 
         # 2. Group User-defined Reporting Jobs by Time
         schedules = await db.get_all_schedules()
