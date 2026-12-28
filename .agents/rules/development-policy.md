@@ -64,7 +64,7 @@ description: Python コーディング規約、LOLRanksSummary 固有方針（JS
 
 - 秘密情報（Discord Bot Token、DB 認証情報、API キー等）は絶対にコミットしない。
 - 環境変数は `.env` ファイルで管理し、`python-dotenv` で読み込む（`.env` は `.gitignore` 済み）。
-- 外部 API（Discord API、OP.GG、`opgg.py`、Supabase REST API）および DB 連携時は、失敗時のフォールバック・リトライ・ログ方針（秘密値を出力しない）を実装に含める。
+- 外部 API（Discord API、OP.GG、`opgg.py`）および PostgreSQL（`asyncpg`）連携時は、失敗時のフォールバック・リトライ・ログ方針（秘密値を出力しない）を実装に含める。
 - 実行時ログ（`logs/`、`*.log`）はコミットしない。
 
 ## 8. ローカル整合性確認手順

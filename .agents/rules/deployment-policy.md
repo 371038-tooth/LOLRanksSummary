@@ -1,6 +1,6 @@
 ---
 trigger: model_decision
-description: Railway・Supabase・GitHub Actions によるデプロイ構成、環境変数方針、CI/CD パイプライン、障害時対応、schema.sql 変更方針。CI/CD・リリース・DB 変更時に適用。
+description: Railway・PostgreSQL・GitHub Actions によるデプロイ構成、環境変数方針、CI/CD パイプライン、障害時対応、schema.sql 変更方針。CI/CD・リリース・DB 変更時に適用。
 ---
 
 # Deployment Policy
@@ -16,7 +16,7 @@ description: Railway・Supabase・GitHub Actions によるデプロイ構成、�
   - 起動コマンド: `Procfile`（`worker: python -m src.main`）
   - コンテナ定義: `Dockerfile`（`python:3.12-slim`、システム依存インストール、`requirements.txt` のみ導入、`CMD ["python", "-m", "src.main"]`）
   - ランタイム指定: `runtime.txt`（`python-3.12.8`）
-- **Database**: Supabase（PostgreSQL）。Pooler（`6543` / `5432`）や Direct 接続の差異は `src/database.py` で制御する。
+- **Database**: Railway PostgreSQL（`DATABASE_PUBLIC_URL` / `DATABASE_URL`、または `PG*` / `DB_*` 個別環境変数で接続。`postgres://` → `postgresql://` スキーム正規化は `src/database.py` で制御する）。
 
 ## 3. GitHub Actions ワークフロー一覧
 
@@ -26,15 +26,12 @@ description: Railway・Supabase・GitHub Actions によるデプロイ構成、�
 - **Auto Approve PR（`.github/workflows/auto-approve-pr.yml`）**:
   - `pull_request_target` イベントで `auto-approve` ラベルが付与された同一リポジトリ・非ドラフト・オーナー作成 PR を `github-actions[bot]` 権限で自動承認する。
   - 権限は `permissions: pull-requests: write`。PR 側コードのチェックアウトは行わない。
-- **Supabase Keep-Alive（`.github/workflows/supabase-keepalive.yml`）**:
-  - 6 時間ごとに Supabase REST API へ疎通リクエストを送信し、Supabase Free プランの 7 日間非アクティブ自動停止を防止する。
-  - 権限は空（`permissions: {}`）。Secrets（`SUPABASE_URL`, `SUPABASE_KEY`）を `env` 経由で受け取り、秘密値をログ出力しない。
 
 ## 4. デプロイ前チェック
 
 - `python -m compileall -q src tests`、`flake8`、`python -m pytest -v` および CI（`.github/workflows/ci.yml`）がすべて成功している。
 - 重大な既知不具合が未解決のまま残っていない。
-- 必要な環境変数（`DISCORD_BOT_TOKEN`, `DATABASE_URL` または `PG*`, `DB_KEEPALIVE_INTERVAL_HOURS`, `DB_STATEMENT_CACHE_SIZE`, `TZ`）の差分と欠落がない。
+- 必要な環境変数（`DISCORD_BOT_TOKEN`, `DATABASE_URL`（または `DATABASE_PUBLIC_URL` / `PG*` / `DB_*`）, `TZ`）の差分と欠落がない。
 - `requirements.txt` の更新がある場合、Railway のビルド（`Dockerfile`）に反映されることを確認している。
 - `schema.sql` 変更時は冪等性と既存データ互換性を確認している。
 
@@ -48,7 +45,6 @@ description: Railway・Supabase・GitHub Actions によるデプロイ構成、�
 ## 6. 障害時対応
 
 - 障害検知時は、影響範囲（Bot 停止、通知遅延、DB 接続不可、OP.GG 取得失敗）を把握しログを確認する。
-- Supabase の一時停止（HTTP 540 等）を検知した場合は Supabase Dashboard から Resume project を実行し、`.github/workflows/supabase-keepalive.yml` の手動実行で疎通回復を確認する。
 - Railway デプロイ起因の障害は、直前正常コミットへのリバート PR または Railway 側ロールバックで復旧する。
 - 復旧後は原因・対処・再発防止策を Issue または PR に記録する。
 
