@@ -48,6 +48,13 @@ FORBIDDEN_TERMS = [
     ("Zod", re.escape("Zod")),
     ("camelCase", re.escape("camelCase")),
     ("supabase/migrations", re.escape("supabase/migrations")),
+    ("supabase-keepalive.yml", re.escape("supabase-keepalive.yml")),
+    ("Supabase Keep-Alive", re.escape("Supabase Keep-Alive")),
+    ("SUPABASE_URL", re.escape("SUPABASE_URL")),
+    ("SUPABASE_KEY", re.escape("SUPABASE_KEY")),
+    ("DB_KEEPALIVE_INTERVAL_HOURS", re.escape("DB_KEEPALIVE_INTERVAL_HOURS")),
+    ("DB_STATEMENT_CACHE_SIZE", re.escape("DB_STATEMENT_CACHE_SIZE")),
+    ("Supabase REST API", re.escape("Supabase REST API")),
     ("360px", re.escape("360px")),
     ("shiny_colors", re.escape("shiny_colors")),
     ("situations.csv", re.escape("situations.csv")),
@@ -258,12 +265,13 @@ def test_domain_specific_rules_integrated():
     deploy_policy = _read_utf8_lf(REPO_ROOT / ".agents/rules/deployment-policy.md")
     for token in (
         "Railway",
+        "Railway PostgreSQL",
+        "DATABASE_URL",
         "Procfile",
         "Dockerfile",
         "runtime.txt",
         "schema.sql",
         "ci.yml",
-        "supabase-keepalive.yml",
         "auto-approve-pr.yml",
     ):
         assert token in deploy_policy, f"deployment-policy.md missing: {token}"
